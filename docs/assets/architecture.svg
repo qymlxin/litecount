@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 560" width="100%" role="img" aria-labelledby="title desc">
+  <title id="title">LiteCount 系统架构图（Excalidraw 风格）</title>
+  <desc id="desc">静态站点通过 Nginx 同域反代访问 LiteCount 单二进制 Go 服务，包含写入过滤管道、atomic.Pointer 读缓存、Manifest 热重载与 SQLite WAL 存储。</desc>
+
+  <defs>
+    <style>
+      .bg { fill: #ffffff; }
+      .hand { font-family: "Virgil", "Segoe Print", "Bradley Hand", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; fill: #1e1e1e; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; fill: #1e1e1e; }
+      .h1 { font-size: 15px; font-weight: 600; }
+      .h2 { font-size: 13.5px; font-weight: 600; }
+      .txt { font-size: 12px; fill: #495057; }
+      .muted { font-size: 11px; fill: #868e96; }
+      .stroke { stroke: #1e1e1e; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+      .ext { fill: #e7f5ff; }
+      .box { fill: #ffffff; }
+      .mem { fill: #fff9db; }
+      .db { fill: #ebfbee; }
+      .group { fill: #ffffff; stroke: #868e96; stroke-width: 1.5; stroke-dasharray: 8 6; stroke-linecap: round; stroke-linejoin: round; }
+      .arr { fill: none; stroke: #1e1e1e; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+      .arr-dash { fill: none; stroke: #495057; stroke-width: 1.5; stroke-dasharray: 6 5; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+
+    <marker id="v-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#1e1e1e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    </marker>
+    <marker id="v-arrow-muted" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#495057" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    </marker>
+  </defs>
+
+  <!-- Clean White Canvas -->
+  <rect class="bg" x="0" y="0" width="920" height="560" />
+
+  <!-- Top Row: Static Site + Nginx -->
+  <!-- Static Site Box (x=36..266, y=26..96) -->
+  <path class="stroke ext" d="M 46 26 Q 151 24 256 26 Q 266 26 266 36 Q 268 61 266 86 Q 266 96 256 96 Q 151 98 46 96 Q 36 96 36 86 Q 34 61 36 36 Q 36 26 46 26 Z" />
+  <text class="hand h1" x="151" y="54" text-anchor="middle">静态网站 + sdk.js</text>
+  <text class="hand txt" x="151" y="76" text-anchor="middle">POST JSON · 无 Cookie</text>
+
+  <!-- Arrow: Static Site -> Nginx -->
+  <path class="arr" d="M 268 61 Q 326 59 384 61" marker-end="url(#v-arrow)" />
+  <text class="hand txt" x="326" y="50" text-anchor="middle">HTTPS</text>
+  <text class="mono muted" x="326" y="77" text-anchor="middle">/api/s/*</text>
+
+  <!-- Nginx Box (x=386..616, y=26..96) -->
+  <path class="stroke ext" d="M 396 26 Q 501 25 606 26 Q 616 26 616 36 Q 617 61 616 86 Q 616 96 606 96 Q 501 97 396 96 Q 386 96 386 86 Q 385 61 386 36 Q 386 26 396 26 Z" />
+  <text class="hand h1" x="501" y="54" text-anchor="middle">Nginx 同域反代</text>
+  <text class="mono txt" x="501" y="76" text-anchor="middle">X-Real-IP: $remote_addr</text>
+
+  <!-- Arrow: Nginx -> litecount -->
+  <path class="arr" d="M 501 98 Q 502 122 501 145" marker-end="url(#v-arrow)" />
+  <text class="mono txt" x="514" y="127">HTTP 127.0.0.1:8088</text>
+
+  <!-- Main Process Boundary (x=24..896, y=148..536) -->
+  <path class="group" d="M 38 148 Q 460 146 882 148 Q 896 148 896 162 Q 898 342 896 522 Q 896 536 882 536 Q 460 538 38 536 Q 24 536 24 522 Q 22 342 24 162 Q 24 148 38 148 Z" />
+  <text class="hand h2" x="44" y="174">litecount（Go 单二进制 · 无 Redis · 无 CGO）</text>
+
+  <!-- Write Pipeline: POST /hit (y=196..264) -->
+  <path class="stroke box" d="M 54 196 Q 104 195 154 196 Q 162 196 162 204 Q 163 230 162 256 Q 162 264 154 264 Q 104 265 54 264 Q 46 264 46 256 Q 45 230 46 204 Q 46 196 54 196 Z" />
+  <text class="mono h2" x="104" y="226" text-anchor="middle">POST /hit</text>
+  <text class="hand txt" x="104" y="246" text-anchor="middle">上报访问</text>
+
+  <path class="arr" d="M 164 230 Q 179 229 194 230" marker-end="url(#v-arrow)" />
+
+  <path class="stroke box" d="M 204 196 Q 296 195 388 196 Q 396 196 396 204 Q 397 230 396 256 Q 396 264 388 264 Q 296 265 204 264 Q 196 264 196 256 Q 195 230 196 204 Q 196 196 204 196 Z" />
+  <text class="hand h2" x="296" y="225" text-anchor="middle">限流 · Origin · 路径归一化</text>
+  <text class="hand txt" x="296" y="247" text-anchor="middle">≤1KB · 去参 · 防穿越 / 白名单</text>
+
+  <path class="arr" d="M 398 230 Q 413 231 428 230" marker-end="url(#v-arrow)" />
+
+  <path class="stroke box" d="M 438 196 Q 535 195 632 196 Q 640 196 640 204 Q 641 230 640 256 Q 640 264 632 264 Q 535 265 438 264 Q 430 264 430 256 Q 429 230 430 204 Q 430 196 438 196 Z" />
+  <text class="hand h2" x="535" y="225" text-anchor="middle">Bot/Prefetch · HMAC 冷却</text>
+  <text class="hand txt" x="535" y="247" text-anchor="middle">SHA256 脱敏 · 15m TTL 去重</text>
+
+  <path class="arr" d="M 642 230 Q 666 229 690 230" marker-end="url(#v-arrow)" />
+  <text class="hand muted" x="535" y="282" text-anchor="middle">命中过滤或冷却时跳过写库，直接返回当前值 (200)</text>
+
+  <!-- Read Pipeline: GET /overview (y=308..376) -->
+  <path class="stroke box" d="M 54 308 Q 104 307 154 308 Q 162 308 162 316 Q 163 342 162 368 Q 162 376 154 376 Q 104 377 54 376 Q 46 376 46 368 Q 45 342 46 316 Q 46 308 54 308 Z" />
+  <text class="mono h2" x="104" y="338" text-anchor="middle">GET /overview</text>
+  <text class="hand txt" x="104" y="358" text-anchor="middle">概览与榜单</text>
+
+  <path class="arr" d="M 164 342 Q 179 343 194 342" marker-end="url(#v-arrow)" />
+
+  <path class="stroke box" d="M 204 308 Q 271 307 338 308 Q 346 308 346 316 Q 347 342 346 368 Q 346 376 338 376 Q 271 377 204 376 Q 196 376 196 368 Q 195 342 196 316 Q 196 308 204 308 Z" />
+  <text class="hand h2" x="271" y="338" text-anchor="middle">限流 &amp; 参数校验</text>
+  <text class="mono txt" x="271" y="358" text-anchor="middle">?hot=5&amp;cold=5</text>
+
+  <path class="arr" d="M 348 342 Q 363 341 378 342" marker-end="url(#v-arrow)" />
+
+  <path class="stroke mem" d="M 388 308 Q 493 307 598 308 Q 606 308 606 316 Q 607 342 606 368 Q 606 376 598 376 Q 493 377 388 376 Q 380 376 380 368 Q 379 342 380 316 Q 380 308 388 308 Z" />
+  <text class="mono h2" x="493" y="337" text-anchor="middle">atomic.Pointer 缓存 (30s)</text>
+  <text class="hand txt" x="493" y="359" text-anchor="middle">预序列化 JSON []byte · 命中零 DB 查询</text>
+
+  <!-- Dashed Arrow: Cache Miss -> SQLite -->
+  <path class="arr-dash" d="M 608 342 Q 649 341 690 342" marker-end="url(#v-arrow-muted)" />
+  <text class="hand muted" x="649" y="331" text-anchor="middle">未命中回源</text>
+
+  <!-- Bottom Row: Health, SDK, Manifest -->
+  <path class="stroke box" d="M 54 426 Q 121 425 188 426 Q 196 426 196 434 Q 197 469 196 504 Q 196 512 188 512 Q 121 513 54 512 Q 46 512 46 504 Q 45 469 46 434 Q 46 426 54 426 Z" />
+  <text class="mono h2" x="121" y="460" text-anchor="middle">GET /health</text>
+  <text class="hand txt" x="121" y="484" text-anchor="middle">SQLite SELECT 1 探活</text>
+
+  <path class="stroke box" d="M 222 426 Q 289 425 356 426 Q 364 426 364 434 Q 365 469 364 504 Q 364 512 356 512 Q 289 513 222 512 Q 214 512 214 504 Q 213 469 214 434 Q 214 426 222 426 Z" />
+  <text class="mono h2" x="289" y="460" text-anchor="middle">GET /sdk.js</text>
+  <text class="hand txt" x="289" y="484" text-anchor="middle">内嵌 3.3KB · ETag</text>
+
+  <path class="stroke mem" d="M 388 426 Q 493 425 598 426 Q 606 426 606 434 Q 607 469 606 504 Q 606 512 598 512 Q 493 513 388 512 Q 380 512 380 504 Q 379 469 380 434 Q 380 426 388 426 Z" />
+  <text class="hand h2" x="493" y="458" text-anchor="middle">Manifest 清单热重载（可选）</text>
+  <text class="hand txt" x="493" y="482" text-anchor="middle">mtime 监听 · 附带标题 / 严格白名单</text>
+
+  <!-- Upward Dashed Arrow: Manifest -> Cache -->
+  <path class="arr-dash" d="M 493 424 Q 492 401 493 379" marker-end="url(#v-arrow-muted)" />
+  <text class="hand muted" x="504" y="405">热重载失效缓存</text>
+
+  <!-- Right Column: SQLite WAL Cylinder (x=692..874, y=196..512) -->
+  <path class="stroke db" d="M 692 214 L 692 494 C 692 514 874 514 874 494 L 874 214 Z" />
+  <ellipse class="stroke db" cx="783" cy="214" rx="91" ry="18" />
+  <text class="hand h1" x="783" y="256" text-anchor="middle">SQLite (WAL)</text>
+  <text class="hand muted" x="783" y="274" text-anchor="middle">modernc.org/sqlite</text>
+
+  <line class="stroke" x1="712" y1="288" x2="854" y2="288" style="stroke:#b2f2bb" />
+
+  <text class="mono txt" x="783" y="316" text-anchor="middle">site_stats</text>
+  <text class="mono txt" x="783" y="342" text-anchor="middle">page_stats</text>
+  <text class="mono txt" x="783" y="368" text-anchor="middle">site_visitors</text>
+  <text class="mono txt" x="783" y="394" text-anchor="middle">page_visitors</text>
+  <text class="mono txt" x="783" y="420" text-anchor="middle">daily_stats</text>
+
+  <line class="stroke" x1="712" y1="442" x2="854" y2="442" style="stroke:#b2f2bb" />
+
+  <text class="hand txt" x="783" y="468" text-anchor="middle">单写连接 · 单事务</text>
+  <text class="hand muted" x="783" y="488" text-anchor="middle">杜绝 SQLITE_BUSY</text>
+</svg>

@@ -15,32 +15,13 @@
   4. 按真实 IP 令牌桶限流（`golang.org/x/time/rate`）与 `Origin` / `Sec-Fetch-Site` 来源校验。
 - **零查询热点读缓存**：`GET /api/s/overview` 使用 `atomic.Pointer` 缓存预序列化后的 JSON `[]byte`，缓存命中时零 SQLite 查询、零重复 JSON 序列化。
 - **可选内容清单白名单（Content Manifest）**：支持通过 `MANIFEST_PATH` 加载文章清单并按文件 `mtime`/大小热重载，热/冷榜直接返回文章标题、已下线文章自动剔除，可选严格模式拦截恶意脏路径落库。
-- **极简声明式前端 SDK**：内置嵌入式 `web/sdk.js`（原生 JS 零依赖，体积 < 3KB），支持 `data-stat` / `data-stat-path` / `data-stat-list` 自动挂载、可见性触发（`visibilityState === "visible"`）与本地开发环境自动跳过上报。
+- **极简声明式前端 SDK**：内置嵌入式 `web/sdk.min.js`（可读源码位于 `web/sdk.js`，无依赖压缩后约 3.3KB），支持 `data-stat` / `data-stat-path` / `data-stat-list` 自动挂载、可见性触发（`visibilityState === "visible"`）与本地开发环境自动跳过上报。
 
 ---
 
 ## 系统架构
 
-```text
-  +--------------------+        HTTPS (same-origin /api/s/*)        +---------------------------+
-  | Static Site + SDK  | -----------------------------------------> |  Nginx Reverse Proxy      |
-  | (Hugo/Astro/etc.)  |                                            |  sets X-Real-IP           |
-  +--------------------+                                            +-------------+-------------+
-                                                                                  | HTTP 127.0.0.1:8088
-                                                                                  v
-  +-----------------------------------------------------------------------------------------------+
-  | litecount (statsd single binary)                                                              |
-  |                                                                                               |
-  |  POST /api/s/hit      --> RateLimiter -> OriginCheck -> Normalize -> Bot/Prefetch -> Cooldown |
-  |                                                                                |              |
-  |                                                                                v              |
-  |  GET  /api/s/overview --> RateLimiter -> atomic.Pointer[[]byte] Cache <-- SQLite (WAL, 1conn) |
-  |                                                  ^                                            |
-  |                                                  | hot-reload invalidate                      |
-  |  GET  /api/s/health   --> SQLite Ping       Manifest Manager (mtime watcher)                  |
-  |  GET  /api/s/sdk.js   --> Embedded web/sdk.js (ETag + Cache-Control)                          |
-  +-----------------------------------------------------------------------------------------------+
-```
+![LiteCount 系统架构图](docs/assets/architecture.svg)
 
 ---
 
