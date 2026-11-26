@@ -1,0 +1,32 @@
+# Build artifacts & Go test outputs
+bin/
+statsd
+statsd-*
+*.exe
+*.test
+*.out
+coverage.*
+
+# Local runtime data, SQLite WAL files & backups
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.db.gz
+
+# Local environment & secrets (deploy/*.example remain tracked)
+.env
+.env.*
+*.env
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
