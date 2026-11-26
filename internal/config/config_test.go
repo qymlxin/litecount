@@ -1,22 +1,18 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 )
 
-func mapLookup(env map[string]string) func(string) (string, bool) {
-	return func(k string) (string, bool) {
-		v, ok := env[k]
-		return v, ok
-	}
-}
-
-func TestLoadFromDefaults(t *testing.T) {
-	cfg, err := LoadFrom(mapLookup(map[string]string{
-		"STATS_SALT": "super-secret-salt-value",
-	}))
+func TestLoadBytesDefaults(t *testing.T) {
+	cfg, err := LoadBytes([]byte(`
+[security]
+stats_salt = "super-secret-salt-value"
+`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -53,48 +49,71 @@ func TestLoadFromDefaults(t *testing.T) {
 	}
 }
 
-func TestLoadFromMissingSalt(t *testing.T) {
-	if _, err := LoadFrom(mapLookup(map[string]string{})); err == nil {
-		t.Fatal("expected error when STATS_SALT is missing")
+func TestLoadBytesMissingSalt(t *testing.T) {
+	if _, err := LoadBytes([]byte(``)); err == nil {
+		t.Fatal("expected error when security.stats_salt is missing")
 	}
-	if _, err := LoadFrom(mapLookup(map[string]string{"STATS_SALT": "   "})); err == nil {
-		t.Fatal("expected error when STATS_SALT is whitespace")
+	if _, err := LoadBytes([]byte("[security]\nstats_salt = \"   \"\n")); err == nil {
+		t.Fatal("expected error when security.stats_salt is whitespace")
 	}
 }
 
-func TestLoadFromNormalizationAndOverrides(t *testing.T) {
-	cfg, err := LoadFrom(mapLookup(map[string]string{
-		"STATS_SALT":               "salt-1234567890",
-		"API_PREFIX":               "stats/",
-		"ALLOWED_ORIGINS":          " HTTPS://Example.COM/ , https://blog.example.com, https://example.com/ ",
-		"ALLOWED_PATH_PREFIXES":    "posts/, /notes/",
-		"COOLDOWN_DURATION":        "0s",
-		"CACHE_TTL":                "45s",
-		"MANIFEST_RELOAD_INTERVAL": "1m",
-		"STRICT_MANIFEST":          "true",
-		"COLD_INCLUDE_ZERO":        "true",
-		"HOT_LIMIT":                "80",
-		"COLD_LIMIT":               "10",
-		"RATE_LIMIT_RPS":           "5.5",
-		"RATE_LIMIT_BURST":         "20",
-	}))
+func TestLoadBytesNormalizationAndOverrides(t *testing.T) {
+	cfg, err := LoadBytes([]byte(`
+[server]
+listen_addr = "0.0.0.0:9090"
+api_prefix = "stats/"
+
+[storage]
+db_path = "/tmp/litecount.db"
+
+[security]
+stats_salt = "salt-1234567890abcdef"
+allowed_origins = [" HTTPS://Example.COM/ ", "https://blog.example.com", "https://example.com/"]
+ip_header = ""
+
+[guard]
+cooldown_duration = "0s"
+rate_limit_rps = 5.5
+rate_limit_burst = 20
+
+[cache]
+ttl = "45s"
+
+[manifest]
+path = "/tmp/manifest.json"
+reload_interval = "1m"
+allowed_path_prefixes = ["posts/", "/notes/"]
+strict = true
+
+[ranking]
+hot_limit = 80
+cold_limit = 0
+cold_include_zero = true
+`))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if cfg.APIPrefix != "/stats" {
-		t.Fatalf("APIPrefix = %q, want /stats", cfg.APIPrefix)
+	if cfg.ListenAddr != "0.0.0.0:9090" || cfg.APIPrefix != "/stats" || cfg.DBPath != "/tmp/litecount.db" {
+		t.Fatalf("unexpected server/storage overrides: %+v", cfg)
 	}
 	wantOrigins := []string{"https://example.com", "https://blog.example.com"}
 	if !reflect.DeepEqual(cfg.AllowedOrigins, wantOrigins) {
 		t.Fatalf("AllowedOrigins = %v, want %v", cfg.AllowedOrigins, wantOrigins)
 	}
+	if cfg.IPHeader != "" {
+		t.Fatalf("IPHeader = %q, want empty override", cfg.IPHeader)
+	}
+	if cfg.CooldownDuration != 0 || cfg.CacheTTL != 45*time.Second || cfg.ManifestReloadInterval != time.Minute {
+		t.Fatalf("unexpected durations: cooldown=%v cache=%v manifest=%v", cfg.CooldownDuration, cfg.CacheTTL, cfg.ManifestReloadInterval)
+	}
 	wantPrefixes := []string{"/posts/", "/notes/"}
 	if !reflect.DeepEqual(cfg.AllowedPathPrefixes, wantPrefixes) {
 		t.Fatalf("AllowedPathPrefixes = %v, want %v", cfg.AllowedPathPrefixes, wantPrefixes)
 	}
-	if cfg.MaxRankLimit != 80 {
-		t.Fatalf("MaxRankLimit = %d, want 80", cfg.MaxRankLimit)
+	if cfg.HotLimit != 80 || cfg.ColdLimit != 0 || cfg.MaxRankLimit != 80 {
+		t.Fatalf("unexpected ranking limits: hot=%d cold=%d max=%d", cfg.HotLimit, cfg.ColdLimit, cfg.MaxRankLimit)
 	}
 	if !cfg.StrictManifest || !cfg.ColdIncludeZero {
 		t.Fatal("expected boolean overrides to be true")
@@ -104,25 +123,57 @@ func TestLoadFromNormalizationAndOverrides(t *testing.T) {
 	}
 }
 
-func TestLoadFromValidationErrors(t *testing.T) {
+func TestLoadBytesValidationAndUnknownKeys(t *testing.T) {
 	cases := []struct {
 		name string
-		env  map[string]string
+		toml string
 	}{
-		{"bad cooldown", map[string]string{"STATS_SALT": "s", "COOLDOWN_DURATION": "abc"}},
-		{"negative cooldown", map[string]string{"STATS_SALT": "s", "COOLDOWN_DURATION": "-1s"}},
-		{"zero manifest interval", map[string]string{"STATS_SALT": "s", "MANIFEST_RELOAD_INTERVAL": "0s"}},
-		{"bad bool", map[string]string{"STATS_SALT": "s", "STRICT_MANIFEST": "notabool"}},
-		{"negative hot", map[string]string{"STATS_SALT": "s", "HOT_LIMIT": "-1"}},
-		{"zero rps", map[string]string{"STATS_SALT": "s", "RATE_LIMIT_RPS": "0"}},
-		{"zero burst", map[string]string{"STATS_SALT": "s", "RATE_LIMIT_BURST": "0"}},
+		{"invalid toml", `[security`},
+		{"unknown top section", "[security]\nstats_salt=\"s\"\n[extra]\na=1\n"},
+		{"unknown nested key", "[security]\nstats_salt=\"s\"\nunknown=true\n"},
+		{"empty listen_addr", "[server]\nlisten_addr=\" \"\n[security]\nstats_salt=\"s\"\n"},
+		{"empty db_path", "[storage]\ndb_path=\"\"\n[security]\nstats_salt=\"s\"\n"},
+		{"bad cooldown", "[security]\nstats_salt=\"s\"\n[guard]\ncooldown_duration=\"abc\"\n"},
+		{"negative cooldown", "[security]\nstats_salt=\"s\"\n[guard]\ncooldown_duration=\"-1s\"\n"},
+		{"zero manifest interval", "[security]\nstats_salt=\"s\"\n[manifest]\nreload_interval=\"0s\"\n"},
+		{"negative hot", "[security]\nstats_salt=\"s\"\n[ranking]\nhot_limit=-1\n"},
+		{"zero max rank", "[security]\nstats_salt=\"s\"\n[ranking]\nmax_rank_limit=0\n"},
+		{"zero rps", "[security]\nstats_salt=\"s\"\n[guard]\nrate_limit_rps=0\n"},
+		{"zero burst", "[security]\nstats_salt=\"s\"\n[guard]\nrate_limit_burst=0\n"},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := LoadFrom(mapLookup(tc.env)); err == nil {
+			if _, err := LoadBytes([]byte(tc.toml)); err == nil {
 				t.Fatalf("expected error for %s", tc.name)
 			}
 		})
+	}
+}
+
+func TestLoadFileAndExampleConfig(t *testing.T) {
+	if _, err := LoadFile(filepath.Join(t.TempDir(), "missing.toml")); err == nil {
+		t.Fatal("expected error for missing file")
+	}
+
+	tmp := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(tmp, []byte("[security]\nstats_salt = \"file-salt-1234567890\"\n"), 0o600); err != nil {
+		t.Fatalf("write temp config: %v", err)
+	}
+	cfg, err := LoadFile(tmp)
+	if err != nil {
+		t.Fatalf("LoadFile temp: %v", err)
+	}
+	if cfg.StatsSalt != "file-salt-1234567890" {
+		t.Fatalf("StatsSalt = %q", cfg.StatsSalt)
+	}
+
+	// Ensure repository config.example.toml stays valid and matches schema.
+	exampleCfg, err := LoadFile(filepath.Join("..", "..", "config.example.toml"))
+	if err != nil {
+		t.Fatalf("LoadFile config.example.toml: %v", err)
+	}
+	if exampleCfg.APIPrefix != "/api/s" {
+		t.Fatalf("example APIPrefix = %q, want /api/s", exampleCfg.APIPrefix)
 	}
 }

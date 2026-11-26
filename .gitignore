@@ -1,7 +1,7 @@
 # Build artifacts & Go test outputs
 bin/
-statsd
-statsd-*
+/statsd
+/statsd-*
 *.exe
 *.test
 *.out
@@ -17,10 +17,12 @@ data/
 *.sqlite3
 *.db.gz
 
-# Local environment & secrets (deploy/*.example remain tracked)
+# Local environment, config & secrets (config.example.toml and deploy/*.example remain tracked)
 .env
 .env.*
 *.env
+config.toml
+*.local.toml
 
 # OS & editor files
 .DS_Store

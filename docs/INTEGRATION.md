@@ -160,9 +160,9 @@ async function reportPageHit(apiBase = "/api/s") {
 
 ---
 
-## 内容清单（`MANIFEST_PATH`）接入规范
+## 内容清单（`manifest.path`）接入规范
 
-为防止恶意扫描或已删改旧链接污染冷热门榜，推荐在静态站点构建阶段生成一个清单 JSON 文件并配置 `MANIFEST_PATH`。
+为防止恶意扫描或已删改旧链接污染冷热门榜，推荐在静态站点构建阶段生成一个清单 JSON 文件并在 `config.toml` 中配置 `manifest.path`。
 
 ### 1. JSON Schema 示例
 
@@ -184,7 +184,7 @@ async function reportPageHit(apiBase = "/api/s") {
 ### 2. 路径匹配与热重载机制
 
 - **路径归一化一致**：服务端加载清单时，会自动对每条 `permalink` 调用与 `/hit` 相同的 `NormalizePath` 逻辑（含 URL 解码、去 query/fragment、尾斜杠规范化），并在内存中按归一化后的路径去重。
-- **热重载（无需重启服务）**：后台定时器每 `MANIFEST_RELOAD_INTERVAL`（默认 `2m`）执行一次 `os.Stat` 检查文件 `mtime` 与大小；发生变化时重新解析并原子替换内存快照，同时立刻清空 `overview` 缓存。若新写入的 JSON 存在语法错误，服务会记录告警日志并继续保留上一份有效快照。
+- **热重载（无需重启服务）**：后台定时器每 `manifest.reload_interval`（默认 `2m`）执行一次 `os.Stat` 检查文件 `mtime` 与大小；发生变化时重新解析并原子替换内存快照，同时立刻清空 `overview` 缓存。若新写入的 JSON 存在语法错误，服务会记录告警日志并继续保留上一份有效快照。
 - **常见静态生成器导出方式**：
   - **Hugo**：在 `layouts/index.stats.json` 中输出 `{{ range where .Site.RegularPages "Type" "posts" }}...{{ end }}`；
   - **Astro / VitePress / Hexo**：在构建脚本或自定义插件里将最终生成的文章路由与标题写入 `dist/stats-manifest.json`。

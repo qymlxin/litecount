@@ -1,0 +1,52 @@
+# LiteCount 配置文件模板
+# 复制为 config.toml 后按需修改；请勿将包含真实 stats_salt 的 config.toml 提交到仓库。
+
+[server]
+# HTTP 监听地址与端口
+listen_addr = "127.0.0.1:8088"
+# 所有接口的统一前缀（避开 analytics / track 等易被广告拦截器屏蔽的关键词）
+api_prefix = "/api/s"
+
+[storage]
+# SQLite 数据库文件路径（自动创建父目录并启用 WAL 模式）
+db_path = "./data/stats.db"
+
+[security]
+# 【必填】访客 HMAC-SHA256 脱敏密钥，生产环境请用 `openssl rand -hex 32` 生成强随机串
+stats_salt = "change-me-use-openssl-rand-hex-32"
+# 允许的站点 Origin 列表；为空时不限制，生产环境建议配置如 ["https://example.com"]
+allowed_origins = []
+# 反代透传真实 IP 的请求头名称；为空或无效时回退 r.RemoteAddr
+ip_header = "X-Real-IP"
+
+[guard]
+# 同一访客同一页面的防刷冷却窗（设为 "0s" 可关闭）
+cooldown_duration = "15m"
+# 单 IP 令牌桶平均每秒允许请求数
+rate_limit_rps = 3
+# 单 IP 令牌桶突发容量
+rate_limit_burst = 10
+
+[cache]
+# GET /overview 预序列化 JSON 缓存有效期（设为 "0s" 可关闭）
+ttl = "30s"
+
+[manifest]
+# 可选：本地文章清单 JSON 路径，为空则不启用清单过滤
+path = ""
+# 检测清单文件 mtime/大小变化并热重载的周期
+reload_interval = "2m"
+# 未配置清单时榜单允许的路径前缀；启用 strict = true 且无清单时也作为写入白名单前缀
+allowed_path_prefixes = ["/posts/"]
+# 严格模式：POST /hit 仅允许 "/" 及清单内路径（无清单时为 allowed_path_prefixes）落库
+strict = false
+
+[ranking]
+# GET /overview 默认热门榜条数
+hot_limit = 5
+# GET /overview 默认冷门榜条数
+cold_limit = 5
+# ?hot= / ?cold= 查询参数允许的最大上限
+max_rank_limit = 50
+# 配置清单时，冷门榜是否包含 PV 为 0 的新文章
+cold_include_zero = false

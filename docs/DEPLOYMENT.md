@@ -27,7 +27,7 @@ file bin/statsd-linux-amd64
 
 ```text
 /opt/litecount/statsd                 # 可执行二进制 (0755, root:root 或 litecount:litecount)
-/etc/litecount/litecount.env          # 环境变量配置文件 (0600, root:litecount)
+/etc/litecount/config.toml            # TOML 配置文件 (0640, root:litecount)
 /var/lib/litecount/stats.db           # SQLite 数据目录 (0750, litecount:litecount)
 /var/backups/litecount/               # 定时热备份目录 (0700)
 ```
@@ -40,39 +40,53 @@ sudo mkdir -p /opt/litecount /etc/litecount /var/lib/litecount /var/backups/lite
 sudo chown -R litecount:litecount /var/lib/litecount /var/backups/litecount
 ```
 
-### 上传二进制并编写 `/etc/litecount/litecount.env`
+### 上传二进制并编写 `/etc/litecount/config.toml`
 
 ```bash
 sudo install -m 0755 bin/statsd-linux-amd64 /opt/litecount/statsd
 ```
 
-创建 `/etc/litecount/litecount.env`（使用 `openssl rand -hex 32` 生成 `STATS_SALT`）：
+创建 `/etc/litecount/config.toml`（使用 `openssl rand -hex 32` 生成 `security.stats_salt`）：
 
-```ini
-LISTEN_ADDR=127.0.0.1:8088
-API_PREFIX=/api/s
-DB_PATH=/var/lib/litecount/stats.db
-STATS_SALT=请替换为_openssl_rand_-hex_32_生成的随机密钥
-ALLOWED_ORIGINS=https://example.com
-IP_HEADER=X-Real-IP
-COOLDOWN_DURATION=15m
-CACHE_TTL=30s
-MANIFEST_PATH=/var/www/example/stats-manifest.json
-MANIFEST_RELOAD_INTERVAL=2m
-ALLOWED_PATH_PREFIXES=/posts/
-STRICT_MANIFEST=true
-HOT_LIMIT=5
-COLD_LIMIT=5
-COLD_INCLUDE_ZERO=false
-RATE_LIMIT_RPS=3
-RATE_LIMIT_BURST=10
+```toml
+[server]
+listen_addr = "127.0.0.1:8088"
+api_prefix = "/api/s"
+
+[storage]
+db_path = "/var/lib/litecount/stats.db"
+
+[security]
+stats_salt = "请替换为_openssl_rand_-hex_32_生成的随机密钥"
+allowed_origins = ["https://example.com"]
+ip_header = "X-Real-IP"
+
+[guard]
+cooldown_duration = "15m"
+rate_limit_rps = 3
+rate_limit_burst = 10
+
+[cache]
+ttl = "30s"
+
+[manifest]
+path = "/var/www/example/stats-manifest.json"
+reload_interval = "2m"
+allowed_path_prefixes = ["/posts/"]
+strict = true
+
+[ranking]
+hot_limit = 5
+cold_limit = 5
+max_rank_limit = 50
+cold_include_zero = false
 ```
 
 保护密钥文件权限：
 
 ```bash
-sudo chown root:litecount /etc/litecount/litecount.env
-sudo chmod 0640 /etc/litecount/litecount.env
+sudo chown root:litecount /etc/litecount/config.toml
+sudo chmod 0640 /etc/litecount/config.toml
 ```
 
 ### 安装并启动 `systemd` 服务
@@ -162,9 +176,9 @@ ON CONFLICT(path) DO UPDATE SET
 
 | 现象 | 可能原因 | 排查与解决 |
 | :--- | :--- | :--- |
-| `POST /api/s/hit` 返回 `403 origin not allowed` | `ALLOWED_ORIGINS` 未包含当前站点协议+域名（注意 `www` 与非 `www`、`http` 与 `https` 差异） | 检查浏览器请求头 `Origin` 与环境变量 `ALLOWED_ORIGINS` 是否完全一致 |
-| `POST /api/s/hit` 返回 `403 path not allowed` | 开启了 `STRICT_MANIFEST=true`，但清单尚未包含新发布文章或构建未同步 | 重新生成 `MANIFEST_PATH` 文件，等待 `MANIFEST_RELOAD_INTERVAL` 自动热重载 |
-| 返回 `429 Too Many Requests` | 单 IP 请求过快，或 Nginx 未透传真实 IP 导致所有用户共享同一代理/CDN IP | 检查 Nginx `X-Real-IP $remote_addr` 及 CDN `real_ip_header` 配置；按需调大 `RATE_LIMIT_RPS`/`RATE_LIMIT_BURST` |
-| 所有新访客 UV 始终为 `1`（只涨 PV 不涨 UV） | `X-Real-IP` 始终是固定内网/CDN IP，导致所有访客算作同一 IP | 在服务器侧抓包或打印 Nginx `$remote_addr` 与 `X-Real-IP`，修正 CDN Real-IP 模块或 `IP_HEADER` |
+| `POST /api/s/hit` 返回 `403 origin not allowed` | `security.allowed_origins` 未包含当前站点协议+域名（注意 `www` 与非 `www`、`http` 与 `https` 差异） | 检查浏览器请求头 `Origin` 与 `config.toml` 中 `security.allowed_origins` 是否完全一致 |
+| `POST /api/s/hit` 返回 `403 path not allowed` | 开启了 `manifest.strict = true`，但清单尚未包含新发布文章或构建未同步 | 重新生成 `manifest.path` 对应文件，等待 `manifest.reload_interval` 自动热重载 |
+| 返回 `429 Too Many Requests` | 单 IP 请求过快，或 Nginx 未透传真实 IP 导致所有用户共享同一代理/CDN IP | 检查 Nginx `X-Real-IP $remote_addr` 及 CDN `real_ip_header` 配置；按需调大 `guard.rate_limit_rps` / `guard.rate_limit_burst` |
+| 所有新访客 UV 始终为 `1`（只涨 PV 不涨 UV） | `X-Real-IP` 始终是固定内网/CDN IP，导致所有访客算作同一 IP | 在服务器侧抓包或打印 Nginx `$remote_addr` 与 `X-Real-IP`，修正 CDN Real-IP 模块或 `security.ip_header` |
 | `curl` 测试 `POST /hit` 成功但 PV 未增长 | `curl` 默认 `User-Agent` 命中内置 Bot 过滤规则 | 测试时添加 `-H "User-Agent: Mozilla/5.0 ..."` |
-| 首页与列表页数字未更新 | `GET /overview` 命中默认 30s 内存缓存 | 正常现象；等待 `CACHE_TTL` 过期或临时设 `CACHE_TTL=0s` 验证 |
+| 首页与列表页数字未更新 | `GET /overview` 命中默认 30s 内存缓存 | 正常现象；等待 `cache.ttl` 过期或临时设 `cache.ttl = "0s"` 验证 |

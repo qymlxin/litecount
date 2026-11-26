@@ -1,10 +1,11 @@
 BINARY := statsd
 CMD := ./cmd/statsd
+CONFIG ?= ./config.toml
 
 .PHONY: run test vet sdk build build-linux-amd64 clean
 
 run:
-	go run $(CMD)
+	go run $(CMD) -config $(CONFIG)
 
 test:
 	go test -race -v ./...

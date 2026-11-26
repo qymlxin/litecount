@@ -1,6 +1,6 @@
 # LiteCount API 接口契约文档
 
-本文档描述 `litecount` 暴露的所有 HTTP 接口。默认路由前缀为 `/api/s`（可通过 `API_PREFIX` 环境变量修改）。
+本文档描述 `litecount` 暴露的所有 HTTP 接口。默认路由前缀为 `/api/s`（可通过 `config.toml` 中的 `server.api_prefix` 修改）。
 
 ---
 
@@ -23,8 +23,8 @@
 ### 请求头
 
 - **可选** `Content-Type: application/json`
-- **条件必需** `Origin`：当服务端配置了 `ALLOWED_ORIGINS` 时必填，且必须匹配白名单；若同时携带 `Sec-Fetch-Site`，其值必须为 `same-origin`、`same-site` 或 `cross-site`。
-- **反代建议** `X-Real-IP`（或 `IP_HEADER` 指定头）：由 Nginx 注入真实客户端 IP。
+- **条件必需** `Origin`：当服务端配置了 `security.allowed_origins` 时必填，且必须匹配白名单；若同时携带 `Sec-Fetch-Site`，其值必须为 `same-origin`、`same-site` 或 `cross-site`。
+- **反代建议** `X-Real-IP`（或 `security.ip_header` 指定头）：由 Nginx 注入真实客户端 IP。
 - **可选** `User-Agent`：用于 Bot 识别与简化浏览器指纹（为空会被判定为 Bot，不累加计数）。
 
 ### Request JSON（上限 1024 字节）
@@ -58,13 +58,13 @@
 | `Sec-Purpose` / `Purpose` / `X-Purpose` / `X-Moz` 含 `prefetch`/`prerender`/`preview` | `200 OK` | 不写库、不累加，返回当前已有计数 |
 | JSON 语法错误、多余尾部内容或非 `/` 开头/含 `..` 的非法路径 | `400 Bad Request` | `{"error":"..."}` |
 | 请求体超过 1024 字节 | `413 Request Entity Too Large` | `{"error":"request body too large"}` |
-| `ALLOWED_ORIGINS` 开启且 `Origin` 不在白名单，或 `Sec-Fetch-Site` 非法 | `403 Forbidden` | `{"error":"origin not allowed"}` |
-| `STRICT_MANIFEST=true` 且路径既非 `/` 也不在清单/前缀白名单中 | `403 Forbidden` | `{"error":"path not allowed"}` |
+| `security.allowed_origins` 开启且 `Origin` 不在白名单，或 `Sec-Fetch-Site` 非法 | `403 Forbidden` | `{"error":"origin not allowed"}` |
+| `manifest.strict = true` 且路径既非 `/` 也不在清单/前缀白名单中 | `403 Forbidden` | `{"error":"path not allowed"}` |
 | 触发单 IP 令牌桶限流 | `429 Too Many Requests` | `Retry-After: 1`，`{"error":"rate limit exceeded"}` |
 
 ### `curl` 验证示例
 
-> **注意**：`curl` 默认的 `User-Agent` 会被内置 Bot 过滤器识别从而跳过累加；如需验证真实计数累加，请显式传入浏览器 `User-Agent`（以及配置 `ALLOWED_ORIGINS` 时传入 `Origin`）。
+> **注意**：`curl` 默认的 `User-Agent` 会被内置 Bot 过滤器识别从而跳过累加；如需验证真实计数累加，请显式传入浏览器 `User-Agent`（以及配置 `security.allowed_origins` 时传入 `Origin`）。
 
 ```bash
 curl -i -X POST http://127.0.0.1:8088/api/s/hit \
@@ -84,8 +84,8 @@ curl -i -X POST http://127.0.0.1:8088/api/s/hit \
 
 | 参数 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `hot` | int (`>= 0`) | `HOT_LIMIT`（默认 `5`） | 热门榜最大返回条数，超过 `MAX_RANK_LIMIT`（默认 `50`）时截断至上限 |
-| `cold` | int (`>= 0`) | `COLD_LIMIT`（默认 `5`） | 冷门榜最大返回条数，超过 `MAX_RANK_LIMIT` 时截断至上限 |
+| `hot` | int (`>= 0`) | `ranking.hot_limit`（默认 `5`） | 热门榜最大返回条数，超过 `ranking.max_rank_limit`（默认 `50`）时截断至上限 |
+| `cold` | int (`>= 0`) | `ranking.cold_limit`（默认 `5`） | 冷门榜最大返回条数，超过 `ranking.max_rank_limit` 时截断至上限 |
 
 ### Response JSON（`200 OK`）
 
@@ -108,11 +108,11 @@ curl -i -X POST http://127.0.0.1:8088/api/s/hit \
 
 ### 边界行为与状态码
 
-- **配置了 `MANIFEST_PATH` 时**：仅从清单内文章生成 `hot`/`cold`/`pages`，并附带 `title`；已从清单删除的文章自动退出榜单与 `pages`；
-- **未配置 `MANIFEST_PATH` 时**：从 `page_stats` 按 `ALLOWED_PATH_PREFIXES`（默认 `/posts/`）筛选文章，`title` 字段省略；
-- **文章数量不足时的去重规则**：`hot` 仅包含 `pv > 0` 的文章（按 `pv DESC, uv DESC, path ASC`）；`cold` 自动排除已进入 `hot` 的文章（按 `pv ASC, uv ASC, path ASC`）。若文章总数少于 `hot + cold`，`cold` 只返回剩余可用文章（甚至为空数组 `[]`），绝不重复出现；当 `COLD_INCLUDE_ZERO=false`（默认）时，`pv == 0` 的新文章也不会进入 `cold`；
+- **配置了 `manifest.path` 时**：仅从清单内文章生成 `hot`/`cold`/`pages`，并附带 `title`；已从清单删除的文章自动退出榜单与 `pages`；
+- **未配置 `manifest.path` 时**：从 `page_stats` 按 `manifest.allowed_path_prefixes`（默认 `["/posts/"]`）筛选文章，`title` 字段省略；
+- **文章数量不足时的去重规则**：`hot` 仅包含 `pv > 0` 的文章（按 `pv DESC, uv DESC, path ASC`）；`cold` 自动排除已进入 `hot` 的文章（按 `pv ASC, uv ASC, path ASC`）。若文章总数少于 `hot + cold`，`cold` 只返回剩余可用文章（甚至为空数组 `[]`），绝不重复出现；当 `ranking.cold_include_zero = false`（默认）时，`pv == 0` 的新文章也不会进入 `cold`；
 - **`hot` / `cold` 参数非合法非负整数**：返回 `400 Bad Request` (`{"error":"invalid hot parameter"}`)；
-- **Origin 校验**：若启用 `ALLOWED_ORIGINS` 且请求携带不在白名单内的 `Origin`，返回 `403 Forbidden`；未携带 `Origin`（如 curl 或服务端预渲染调用）允许访问；
+- **Origin 校验**：若启用 `security.allowed_origins` 且请求携带不在白名单内的 `Origin`，返回 `403 Forbidden`；未携带 `Origin`（如 curl 或服务端预渲染调用）允许访问；
 - **限流**：超过限流阈值返回 `429 Too Many Requests`。
 
 ### `curl` 验证示例

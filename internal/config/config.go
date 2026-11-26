@@ -4,12 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
-// Config holds all runtime settings loaded from environment variables.
+// Config holds all runtime settings loaded from the TOML configuration file.
 type Config struct {
 	ListenAddr             string
 	APIPrefix              string
@@ -31,13 +32,65 @@ type Config struct {
 	RateLimitBurst         int
 }
 
-// Load reads configuration from the process environment.
-func Load() (Config, error) {
-	return LoadFrom(os.LookupEnv)
+type rawTOML struct {
+	Server struct {
+		ListenAddr *string `toml:"listen_addr"`
+		APIPrefix  *string `toml:"api_prefix"`
+	} `toml:"server"`
+	Storage struct {
+		DBPath *string `toml:"db_path"`
+	} `toml:"storage"`
+	Security struct {
+		StatsSalt      *string   `toml:"stats_salt"`
+		AllowedOrigins *[]string `toml:"allowed_origins"`
+		IPHeader       *string   `toml:"ip_header"`
+	} `toml:"security"`
+	Guard struct {
+		CooldownDuration *string  `toml:"cooldown_duration"`
+		RateLimitRPS     *float64 `toml:"rate_limit_rps"`
+		RateLimitBurst   *int     `toml:"rate_limit_burst"`
+	} `toml:"guard"`
+	Cache struct {
+		TTL *string `toml:"ttl"`
+	} `toml:"cache"`
+	Manifest struct {
+		Path                *string   `toml:"path"`
+		ReloadInterval      *string   `toml:"reload_interval"`
+		AllowedPathPrefixes *[]string `toml:"allowed_path_prefixes"`
+		Strict              *bool     `toml:"strict"`
+	} `toml:"manifest"`
+	Ranking struct {
+		HotLimit        *int  `toml:"hot_limit"`
+		ColdLimit       *int  `toml:"cold_limit"`
+		MaxRankLimit    *int  `toml:"max_rank_limit"`
+		ColdIncludeZero *bool `toml:"cold_include_zero"`
+	} `toml:"ranking"`
 }
 
-// LoadFrom reads configuration using the provided environment lookup function.
-func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
+// LoadFile reads and validates configuration from a TOML file at path.
+func LoadFile(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %q: %w", path, err)
+	}
+	return LoadBytes(data)
+}
+
+// LoadBytes parses and validates configuration from TOML bytes.
+func LoadBytes(data []byte) (Config, error) {
+	var raw rawTOML
+	md, err := toml.Decode(string(data), &raw)
+	if err != nil {
+		return Config{}, fmt.Errorf("parse toml config: %w", err)
+	}
+	if undecoded := md.Undecoded(); len(undecoded) > 0 {
+		keys := make([]string, len(undecoded))
+		for i, k := range undecoded {
+			keys[i] = k.String()
+		}
+		return Config{}, fmt.Errorf("unknown config key(s): %s", strings.Join(keys, ", "))
+	}
+
 	cfg := Config{
 		ListenAddr:             "127.0.0.1:8088",
 		APIPrefix:              "/api/s",
@@ -54,63 +107,101 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		RateLimitBurst:         10,
 	}
 
-	if v, ok := getTrimmed(lookup, "LISTEN_ADDR"); ok {
+	if raw.Server.ListenAddr != nil {
+		v := strings.TrimSpace(*raw.Server.ListenAddr)
+		if v == "" {
+			return Config{}, errors.New("server.listen_addr must not be empty")
+		}
 		cfg.ListenAddr = v
 	}
-	if v, ok := getTrimmed(lookup, "API_PREFIX"); ok {
-		cfg.APIPrefix = normalizeAPIPrefix(v)
+	if raw.Server.APIPrefix != nil {
+		cfg.APIPrefix = normalizeAPIPrefix(*raw.Server.APIPrefix)
 	} else {
 		cfg.APIPrefix = normalizeAPIPrefix(cfg.APIPrefix)
 	}
-	if v, ok := getTrimmed(lookup, "DB_PATH"); ok {
+
+	if raw.Storage.DBPath != nil {
+		v := strings.TrimSpace(*raw.Storage.DBPath)
+		if v == "" {
+			return Config{}, errors.New("storage.db_path must not be empty")
+		}
 		cfg.DBPath = v
 	}
 
-	salt, ok := getTrimmed(lookup, "STATS_SALT")
-	if !ok {
-		return Config{}, errors.New("STATS_SALT is required and must not be empty")
+	if raw.Security.StatsSalt == nil || strings.TrimSpace(*raw.Security.StatsSalt) == "" {
+		return Config{}, errors.New("security.stats_salt is required and must not be empty")
 	}
-	cfg.StatsSalt = salt
+	cfg.StatsSalt = strings.TrimSpace(*raw.Security.StatsSalt)
 
-	if v, exists := lookup("ALLOWED_ORIGINS"); exists {
-		cfg.AllowedOrigins = parseOrigins(v)
+	if raw.Security.AllowedOrigins != nil {
+		cfg.AllowedOrigins = normalizeOrigins(*raw.Security.AllowedOrigins)
 	}
-	if v, exists := lookup("IP_HEADER"); exists {
-		cfg.IPHeader = strings.TrimSpace(v)
-	}
-	if v, ok := getTrimmed(lookup, "MANIFEST_PATH"); ok {
-		cfg.ManifestPath = v
-	}
-	if v, exists := lookup("ALLOWED_PATH_PREFIXES"); exists {
-		cfg.AllowedPathPrefixes = parsePrefixes(v)
+	if raw.Security.IPHeader != nil {
+		cfg.IPHeader = strings.TrimSpace(*raw.Security.IPHeader)
 	}
 
-	var err error
-	if cfg.CooldownDuration, err = parseDuration(lookup, "COOLDOWN_DURATION", cfg.CooldownDuration, true); err != nil {
-		return Config{}, err
+	if raw.Guard.CooldownDuration != nil {
+		d, err := parseDuration("guard.cooldown_duration", *raw.Guard.CooldownDuration, true)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.CooldownDuration = d
 	}
-	if cfg.CacheTTL, err = parseDuration(lookup, "CACHE_TTL", cfg.CacheTTL, true); err != nil {
-		return Config{}, err
+	if raw.Guard.RateLimitRPS != nil {
+		if *raw.Guard.RateLimitRPS <= 0 {
+			return Config{}, errors.New("guard.rate_limit_rps must be > 0")
+		}
+		cfg.RateLimitRPS = *raw.Guard.RateLimitRPS
 	}
-	if cfg.ManifestReloadInterval, err = parseDuration(lookup, "MANIFEST_RELOAD_INTERVAL", cfg.ManifestReloadInterval, false); err != nil {
-		return Config{}, err
+	if raw.Guard.RateLimitBurst != nil {
+		if *raw.Guard.RateLimitBurst < 1 {
+			return Config{}, errors.New("guard.rate_limit_burst must be >= 1")
+		}
+		cfg.RateLimitBurst = *raw.Guard.RateLimitBurst
 	}
 
-	if cfg.StrictManifest, err = parseBool(lookup, "STRICT_MANIFEST", cfg.StrictManifest); err != nil {
-		return Config{}, err
-	}
-	if cfg.ColdIncludeZero, err = parseBool(lookup, "COLD_INCLUDE_ZERO", cfg.ColdIncludeZero); err != nil {
-		return Config{}, err
+	if raw.Cache.TTL != nil {
+		d, err := parseDuration("cache.ttl", *raw.Cache.TTL, true)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.CacheTTL = d
 	}
 
-	if cfg.HotLimit, err = parseInt(lookup, "HOT_LIMIT", cfg.HotLimit, 0); err != nil {
-		return Config{}, err
+	if raw.Manifest.Path != nil {
+		cfg.ManifestPath = strings.TrimSpace(*raw.Manifest.Path)
 	}
-	if cfg.ColdLimit, err = parseInt(lookup, "COLD_LIMIT", cfg.ColdLimit, 0); err != nil {
-		return Config{}, err
+	if raw.Manifest.ReloadInterval != nil {
+		d, err := parseDuration("manifest.reload_interval", *raw.Manifest.ReloadInterval, false)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.ManifestReloadInterval = d
 	}
-	if cfg.MaxRankLimit, err = parseInt(lookup, "MAX_RANK_LIMIT", cfg.MaxRankLimit, 1); err != nil {
-		return Config{}, err
+	if raw.Manifest.AllowedPathPrefixes != nil {
+		cfg.AllowedPathPrefixes = normalizePrefixes(*raw.Manifest.AllowedPathPrefixes)
+	}
+	if raw.Manifest.Strict != nil {
+		cfg.StrictManifest = *raw.Manifest.Strict
+	}
+
+	if raw.Ranking.HotLimit != nil {
+		if *raw.Ranking.HotLimit < 0 {
+			return Config{}, errors.New("ranking.hot_limit must be >= 0")
+		}
+		cfg.HotLimit = *raw.Ranking.HotLimit
+	}
+	if raw.Ranking.ColdLimit != nil {
+		if *raw.Ranking.ColdLimit < 0 {
+			return Config{}, errors.New("ranking.cold_limit must be >= 0")
+		}
+		cfg.ColdLimit = *raw.Ranking.ColdLimit
+	}
+	if raw.Ranking.MaxRankLimit != nil {
+		if *raw.Ranking.MaxRankLimit < 1 {
+			return Config{}, errors.New("ranking.max_rank_limit must be >= 1")
+		}
+		cfg.MaxRankLimit = *raw.Ranking.MaxRankLimit
 	}
 	if cfg.HotLimit > cfg.MaxRankLimit {
 		cfg.MaxRankLimit = cfg.HotLimit
@@ -118,27 +209,11 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 	if cfg.ColdLimit > cfg.MaxRankLimit {
 		cfg.MaxRankLimit = cfg.ColdLimit
 	}
-
-	if cfg.RateLimitRPS, err = parsePositiveFloat(lookup, "RATE_LIMIT_RPS", cfg.RateLimitRPS); err != nil {
-		return Config{}, err
-	}
-	if cfg.RateLimitBurst, err = parseInt(lookup, "RATE_LIMIT_BURST", cfg.RateLimitBurst, 1); err != nil {
-		return Config{}, err
+	if raw.Ranking.ColdIncludeZero != nil {
+		cfg.ColdIncludeZero = *raw.Ranking.ColdIncludeZero
 	}
 
 	return cfg, nil
-}
-
-func getTrimmed(lookup func(string) (string, bool), key string) (string, bool) {
-	v, ok := lookup(key)
-	if !ok {
-		return "", false
-	}
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return "", false
-	}
-	return v, true
 }
 
 func normalizeAPIPrefix(prefix string) string {
@@ -156,11 +231,10 @@ func normalizeAPIPrefix(prefix string) string {
 	return prefix
 }
 
-func parseOrigins(raw string) []string {
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	seen := make(map[string]struct{}, len(parts))
-	for _, p := range parts {
+func normalizeOrigins(raw []string) []string {
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, p := range raw {
 		p = strings.ToLower(strings.TrimRight(strings.TrimSpace(p), "/"))
 		if p == "" {
 			continue
@@ -174,11 +248,10 @@ func parseOrigins(raw string) []string {
 	return out
 }
 
-func parsePrefixes(raw string) []string {
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	seen := make(map[string]struct{}, len(parts))
-	for _, p := range parts {
+func normalizePrefixes(raw []string) []string {
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, p := range raw {
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
@@ -195,10 +268,10 @@ func parsePrefixes(raw string) []string {
 	return out
 }
 
-func parseDuration(lookup func(string) (string, bool), key string, def time.Duration, allowZero bool) (time.Duration, error) {
-	v, ok := getTrimmed(lookup, key)
-	if !ok {
-		return def, nil
+func parseDuration(key, raw string, allowZero bool) (time.Duration, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return 0, fmt.Errorf("%s must not be empty", key)
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil {
@@ -212,46 +285,4 @@ func parseDuration(lookup func(string) (string, bool), key string, def time.Dura
 		return 0, fmt.Errorf("%s must be > 0", key)
 	}
 	return d, nil
-}
-
-func parseBool(lookup func(string) (string, bool), key string, def bool) (bool, error) {
-	v, ok := getTrimmed(lookup, key)
-	if !ok {
-		return def, nil
-	}
-	b, err := strconv.ParseBool(v)
-	if err != nil {
-		return false, fmt.Errorf("invalid %s: %w", key, err)
-	}
-	return b, nil
-}
-
-func parseInt(lookup func(string) (string, bool), key string, def int, minVal int) (int, error) {
-	v, ok := getTrimmed(lookup, key)
-	if !ok {
-		return def, nil
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		return 0, fmt.Errorf("invalid %s: %w", key, err)
-	}
-	if n < minVal {
-		return 0, fmt.Errorf("%s must be >= %d", key, minVal)
-	}
-	return n, nil
-}
-
-func parsePositiveFloat(lookup func(string) (string, bool), key string, def float64) (float64, error) {
-	v, ok := getTrimmed(lookup, key)
-	if !ok {
-		return def, nil
-	}
-	f, err := strconv.ParseFloat(v, 64)
-	if err != nil {
-		return 0, fmt.Errorf("invalid %s: %w", key, err)
-	}
-	if f <= 0 {
-		return 0, fmt.Errorf("%s must be > 0", key)
-	}
-	return f, nil
 }
